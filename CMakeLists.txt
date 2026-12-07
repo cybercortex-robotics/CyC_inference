@@ -24,6 +24,18 @@ else()
 endif()
 set(CyC_CUDA_VERSION_ID ${CyC_CUDA_VERSION_ID} PARENT_SCOPE)
 
+# OpenCV: "<version>" takes the build matching the CUDA version, "<version>-<variant>" forces one (e.g. 4.9.0-nocuda)
+if (CyC_OPENCV_VERSION MATCHES "^([0-9.]+)-(.+)$")
+    set(CyC_OPENCV_VERSION ${CMAKE_MATCH_1})
+    set(CyC_OPENCV_VARIANT ${CMAKE_MATCH_2})
+    set(CyC_OPENCV_VARIANT_FORCED TRUE)
+else ()
+    set(CyC_OPENCV_VARIANT ${CyC_CUDA_VERSION_ID})
+    set(CyC_OPENCV_VARIANT_FORCED FALSE)
+endif ()
+set(CyC_OPENCV_VERSION ${CyC_OPENCV_VERSION} PARENT_SCOPE)
+set(CyC_OPENCV_VARIANT ${CyC_OPENCV_VARIANT} PARENT_SCOPE)
+
 string(REPLACE "." "" CyC_OPENCV_VERSION_ID ${CyC_OPENCV_VERSION})
 
 set(Build_UnitTests FALSE CACHE BOOL "Build_UnitTests")
@@ -80,20 +92,25 @@ set(CyC_LIBS_BINARY_KEY ${CyC_LIBS_BINARY_KEY} PARENT_SCOPE)
 
 # Check if 3rdParty libraries exist for the chosen chipset, OS, compiler and CUDA Toolkit versions
 ### OpenCV ###
-set (CyC_OPENCV_PATH ${CyC_THIRD_PARTY}/opencv/${CyC_OPENCV_VERSION}/${CyC_LIBS_BINARY_KEY}-${CyC_CUDA_VERSION_ID})
-set (CyC_OPENCV_PATH ${CyC_OPENCV_PATH} PARENT_SCOPE)
+set (CyC_OPENCV_PATH ${CyC_THIRD_PARTY}/opencv/${CyC_OPENCV_VERSION}/${CyC_LIBS_BINARY_KEY}-${CyC_OPENCV_VARIANT})
 
 if (NOT EXISTS ${CyC_OPENCV_PATH})
+    if (CyC_OPENCV_VARIANT_FORCED)
+        message(FATAL_ERROR "OpenCV ${CyC_OPENCV_VERSION}-${CyC_OPENCV_VARIANT} requested, not found: ${CyC_OPENCV_PATH}")
+    endif ()
+    set (CyC_OPENCV_VARIANT "nocuda")
     set (CyC_OPENCV_PATH ${CyC_THIRD_PARTY}/opencv/${CyC_OPENCV_VERSION}/${CyC_LIBS_BINARY_KEY}-nocuda)
-    set (CyC_OPENCV_PATH ${CyC_OPENCV_PATH} PARENT_SCOPE)
     if (EXISTS ${CyC_OPENCV_PATH})
-        message(STATUS "No CUDA compatible OpenCV library version found in the 3rdParty folder. Using the NOCUDA OpenCV build.")
+        message(STATUS "OpenCV ${CyC_OPENCV_VERSION}-${CyC_CUDA_VERSION_ID} not found in the 3rdParty folder: using ${CyC_OPENCV_VERSION}-nocuda (no cv::cuda)")
     else()
         message(STATUS "No valid OpenCV library version found in the 3rdParty folder. Searching for a system level installation.")
         find_package(OpenCV REQUIRED)
         set(CyC_OPENCV_SYS_LEVEL true)
     endif()
 endif()
+set (CyC_OPENCV_PATH ${CyC_OPENCV_PATH} PARENT_SCOPE)
+set (CyC_OPENCV_VARIANT ${CyC_OPENCV_VARIANT} PARENT_SCOPE)
+message(STATUS "OpenCV: ${CyC_OPENCV_PATH}")
 
 if (${CyC_OPENCV_SYS_LEVEL})
     set(CyC_OPENCV_INCLUDE_PATH ${OpenCV_INCLUDE_DIRS})
@@ -114,13 +131,19 @@ if (${CyC_OPENCV_SYS_LEVEL})
     endif()
     set(CyC_OPENCV_WORLD ${CyC_OPENCV_WORLD} PARENT_SCOPE)
 else()
-    set(CyC_OPENCV_LIBRARY_PATH ${CyC_THIRD_PARTY}/opencv/${CyC_OPENCV_VERSION}/${CyC_LIBS_BINARY_KEY}-${CyC_CUDA_VERSION_ID}/lib)
+    set(CyC_OPENCV_LIBRARY_PATH ${CyC_THIRD_PARTY}/opencv/${CyC_OPENCV_VERSION}/${CyC_LIBS_BINARY_KEY}-${CyC_OPENCV_VARIANT}/lib)
 
     if(NOT EXISTS ${CyC_OPENCV_LIBRARY_PATH})
         message(FATAL_ERROR "Failed to load OpenCV for the given chipset configuration: ${CyC_OPENCV_LIBRARY_PATH}")
     endif()
 endif()
 set(CyC_OPENCV_LIBRARY_PATH ${CyC_OPENCV_LIBRARY_PATH} PARENT_SCOPE)
+
+# Windows has no RUNPATH: copy the selected OpenCV DLLs next to the executables, so the DLL that is loaded (and packaged) is the build linked above
+if (WIN32 AND NOT CyC_OPENCV_SYS_LEVEL)
+    file(GLOB CyC_OPENCV_DLLS "${CyC_OPENCV_PATH}/bin/opencv_*.dll")
+    file(COPY ${CyC_OPENCV_DLLS} DESTINATION ${CMAKE_SOURCE_DIR}/bin)
+endif ()
 
 ### Eigen ###
 set (CyC_Eigen_PATH ${CyC_THIRD_PARTY}/Eigen)
@@ -217,7 +240,7 @@ set(CyC_THIRD_PARTY_INCLUDE_DIRECTORIES ${CyC_THIRD_PARTY_INCLUDE_DIRECTORIES} P
 set(CyC_THIRD_PARTY_LIBRARY_DIRECTORIES 
     ${CMAKE_CURRENT_SOURCE_DIR}/lib/${CyC_LIBS_BINARY_KEY} # CyberCortex.AI library includes
     ${CyC_THIRD_PARTY}/libconfig/${CyC_LIBS_BINARY_KEY}/lib
-    ${CyC_THIRD_PARTY}/opencv/${CyC_OPENCV_VERSION}/${CyC_LIBS_BINARY_KEY}-${CyC_CUDA_VERSION_ID}/lib
+    ${CyC_THIRD_PARTY}/opencv/${CyC_OPENCV_VERSION}/${CyC_LIBS_BINARY_KEY}-${CyC_OPENCV_VARIANT}/lib
     ${CyC_THIRD_PARTY}/libtorch/${CyC_TORCH_VERSION}/${CyC_LIBS_BINARY_KEY}-${CyC_CUDA_VERSION_ID}/lib
     ${CyC_THIRD_PARTY}/onnxruntime/${CyC_ONNXRUNTIME_VERSION}/${CyC_LIBS_BINARY_KEY}-${CyC_CUDA_VERSION_ID}/lib
     ${CyC_THIRD_PARTY}/ffmpeg/${CyC_LIBS_BINARY_KEY}/lib
